@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>PID 模擬器</title>
+<meta name="claude:search" content="互動式 PID 控制模擬器。拖拉 Kp、Ti、Td 與受控系統參數，立即看到量測值與輸出的曲線、超越量與安定時間，可切換抗積分飽和，適合學習 PID 整定。">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b1433);--ink:light-dark(#0b1433,#eef1ff);--soft:light-dark(#eaf0ff,#1b2757);--mute:light-dark(#56607f,#aab4dc);--line:light-dark(#3b4fd8,#8fa0ff);--out:light-dark(#e8452c,#ff8f7a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans TC",sans-serif}
+header{background:#3b4fd8;color:#fff;padding:22px max(16px,calc(50vw - 540px))}h1{font-size:32px;font-weight:900;line-height:1.1;margin:0 0 6px}header p{margin:0}
+main{padding:18px max(16px,calc(50vw - 540px)) 48px;display:grid;gap:22px}
+.nums{display:flex;gap:32px}.nums div{font-size:14px;color:var(--mute)}.nums b{display:block;font-size:28px;line-height:1.2;color:var(--ink);font-variant-numeric:tabular-nums}
+svg{display:block;width:100%;height:210px}svg.o{height:120px}h2{font-size:16px;margin:0 0 4px}
+.k{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:6px}
+.pre{display:flex;flex-wrap:wrap;gap:8px}button{font:700 15px "Noto Sans TC",sans-serif;min-height:44px;padding:0 14px;border:0;border-radius:6px;background:var(--soft);color:var(--ink);cursor:pointer}
+#note{min-height:3.1em;margin:0}
+.ctl{display:grid;gap:20px 36px}label{display:grid;grid-template-columns:1fr auto;align-items:center}label output{font-weight:700;font-variant-numeric:tabular-nums}
+input[type=range]{grid-column:1/-1;width:100%;height:36px;accent-color:#3b4fd8;margin:0}
+.chk{display:flex;gap:10px;min-height:44px}.chk input{width:22px;height:22px;accent-color:#3b4fd8}
+:focus-visible{outline:3px solid #4fc1c6;outline-offset:2px}text{fill:var(--mute);font-size:12px}
+@media(min-width:760px){.ctl{grid-template-columns:1fr 1fr}svg{height:270px}}
+</style></head><body>
+<header><h1>PID 模擬器</h1><p>第 1 秒改變設定值，時間過半時加入負載干擾。</p></header>
+<main>
+<div class="nums"><div>超越量<b id="os"></b></div><div>安定時間（±2%）<b id="st"></b></div></div>
+<div><h2><span class="k" style="background:var(--line)"></span>量測值，虛線為設定值</h2><svg id="a" role="img" aria-label="量測值與設定值隨時間變化"></svg></div>
+<div><h2><span class="k" style="background:var(--out)"></span>控制輸出 0 到 100%</h2><svg id="b" class="o" role="img" aria-label="控制輸出隨時間變化"></svg></div>
+<div class="pre" id="pre"></div><p id="note" aria-live="polite"></p>
+<div class="ctl"><section><h2>控制器</h2><div id="c1"></div><label class="chk"><input type="checkbox" id="aw" checked>抗積分飽和</label></section>
+<section><h2>受控系統</h2><div id="c2"></div></section></div>
+</main>
+<script src="sim.js"></script>
+<script>{
+const F={kp:["Kp 比例增益",0,15,.1,"c1"],ti:["Ti 積分時間（秒，0 為關閉）",0,60,.5,"c1"],td:["Td 微分時間（秒）",0,8,.1,"c1"],
+setpoint:["設定值",10,90,1,"c2"],gain:["系統增益 K",.3,3,.1,"c2"],tau:["時間常數 τ（秒）",3,60,1,"c2"],theta:["延遲 θ（秒）",0,10,.5,"c2"],load:["負載干擾",0,40,1,"c2"],noise:["量測雜訊",0,3,.1,"c2"]};
+const base={kp:3.3,ti:20,td:0,setpoint:50,gain:1,tau:20,theta:3,load:15,noise:0,time:200},s={...base};
+const P=[["只有 P",{...base,ti:0,kp:1.5},"量測值停在設定值下方。P 的輸出與誤差成正比，誤差歸零就沒有輸出，所以一定留下偏差。"],
+["PI",{...base},"I 持續累積誤差，直到偏差消失。加入負載後也會自己拉回來。"],
+["Kp 太大",{...base,kp:11},"系統有延遲，修正太猛會一直過頭，形成持續振盪。"],
+["積分飽和",{...base,setpoint:85,ti:8,aw:false},"輸出已經 100%，I 仍在累積，所以衝過頭很多。勾選「抗積分飽和」比較看看。"],
+["雜訊與 D",{...base,td:3,noise:1},"D 看的是變化速度，雜訊會被放大，下方輸出劇烈跳動。"],
+["自動整定",null,"依目前的 K、τ、θ，用 SIMC 公式算出 Kp 與 Ti。"]];
+const $=i=>document.getElementById(i),aw=$("aw");
+for(const k in F){const[n,lo,hi,st,box]=F[k];$(box).insertAdjacentHTML("beforeend",`<label for="${k}">${n}<output id="${k}-v"></output><input type="range" id="${k}" min="${lo}" max="${hi}" step="${st}"></label>`);
+$(k).addEventListener("input",e=>{s[k]=+e.target.value;$("note").textContent="";draw()})}
+aw.addEventListener("change",()=>draw());
+$("pre").innerHTML=P.map((p,i)=>`<button data-i="${i}">${p[0]}</button>`).join("");
+const pick=i=>{const p=P[i];if(p[1]){const{aw:w=true,...v}=p[1];Object.assign(s,v);aw.checked=w}else Object.assign(s,PidSim.simc(s));$("note").textContent=p[2];draw()};
+$("pre").addEventListener("click",e=>{const b=e.target.closest("button");if(b)pick(+b.dataset.i)});
+function plot(svg,series,top){const W=svg.clientWidth,H=svg.clientHeight,L=34,B=20,x=i=>L+(W-L-6)*i/(series[0].d.length-1),y=v=>8+(H-B-8)*(1-v/top);
+const ticks=[0,top/2,top].map(v=>`<line x1="${L}" x2="${W-6}" y1="${y(v)}" y2="${y(v)}" stroke="var(--soft)"/><text x="${L-6}" y="${y(v)+4}" text-anchor="end">${v}</text>`).join("");
+const tx=[0,50,100,150,200].map(t=>`<text x="${L+(W-L-6)*t/200}" y="${H-3}" text-anchor="${t==200?"end":t?"middle":"start"}">${t}${t==200?" 秒":""}</text>`).join("");
+svg.innerHTML=ticks+tx+series.map(q=>`<polyline fill="none" stroke="${q.c}" stroke-width="${q.w}" ${q.dash?'stroke-dasharray="5 4"':""} points="${q.d.map((v,i)=>i%2?"":x(i).toFixed(1)+","+y(Math.max(0,Math.min(top,v))).toFixed(1)).join(" ")}"/>`).join("")}
+function draw(){for(const k in F){$(k).value=s[k];$(k+"-v").textContent=(+s[k]).toFixed(F[k][3]<1?1:0)}
+const r=PidSim.simulate({...s,antiWindup:aw.checked}),m=PidSim.metrics(r,s.setpoint);
+$("os").textContent=m.overshoot.toFixed(0)+"%";$("st").textContent=m.settling===null?"未安定":m.settling.toFixed(0)+" 秒";
+const top=Math.max(...r.pv,s.setpoint)>100?Math.ceil(Math.max(...r.pv)/50)*50:100;
+plot($("a"),[{d:r.sp,c:"var(--mute)",w:1.5,dash:1},{d:r.pv,c:"var(--line)",w:2.5}],top);plot($("b"),[{d:r.out,c:"var(--out)",w:2}],100)}
+const ro=new ResizeObserver(()=>draw());ro.observe($("a"));pick(1);
+}</script></body></html>
